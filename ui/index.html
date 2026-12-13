@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>SnipFlow</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="style.css"><script src="theme.js"></script></head>
+<body>
+<div class="app">
+  <header>
+    <h1>SnipFlow</h1>
+    <label class="switch"><input type="checkbox" id="active" checked> Expansion on</label>
+    <label>Theme <select id="theme"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
+    <label>Accent <input type="color" id="accent" value="#5b6cff"></label>
+  </header>
+  <aside>
+    <div class="side-top"><input id="q" placeholder="Search snippets" autocomplete="off"><button class="btn" id="new">New</button></div>
+    <div id="list"></div>
+  </aside>
+  <main id="editor"></main>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const {invoke}=window.__TAURI__.core, {listen}=window.__TAURI__.event;
+let snippets=[], sel=null;
+const $=id=>document.getElementById(id);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1400)}
+async function persist(){await invoke('save_snippets',{list:snippets})}
+function renderList(){
+  const q=$('q').value.toLowerCase(), box=$('list'); box.textContent='';
+  snippets.filter(s=>(s.name+s.trigger+s.content).toLowerCase().includes(q))
+    .sort((a,b)=>b.uses-a.uses||a.name.localeCompare(b.name)).forEach(s=>{
+      const b=document.createElement('button'); b.className='item'+(s.id===sel?' sel':'');
+      const n=document.createElement('b'); n.textContent=s.name||'Untitled';
+      const c=document.createElement('code'); c.textContent=s.trigger||'no trigger';
+      const u=document.createElement('small'); u.textContent=s.uses?`used ${s.uses}×`:'';
+      b.append(n,c,u); b.onclick=()=>{sel=s.id;renderList();renderEditor()}; box.append(b);
+    });
+}
+function renderEditor(){
+  const s=snippets.find(x=>x.id===sel), ed=$('editor');
+  if(!s){ed.innerHTML='<p class="empty">Pick a snippet on the left, or choose New to add one. Type its trigger in any app to expand it, or press Ctrl+Alt+Space for quick search.</p>';return}
+  ed.innerHTML=`<div class="row"><label class="field"><span>Name</span><input id="f-name"></label>
+  <label class="field"><span>Trigger</span><input id="f-trig" placeholder=";sig"></label></div>
+  <label class="field"><span>Text</span><textarea id="f-text" spellcheck="false"></textarea></label>
+  <div class="chips">${['{{date}}','{{time}}','{{datetime}}','{{clipboard}}','{{cursor}}'].map(f=>`<button class="chip" data-f="${f}">${f}</button>`).join('')}</div>
+  <div class="actions"><button class="btn" id="save">Save snippet</button><button class="btn danger" id="del">Delete</button></div>`;
+  $('f-name').value=s.name; $('f-trig').value=s.trigger; $('f-text').value=s.content;
+  ed.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{const t=$('f-text'),p=t.selectionStart;
+    t.setRangeText(c.dataset.f,p,t.selectionEnd,'end');t.focus()});
+  $('save').onclick=async()=>{
+    const trig=$('f-trig').value;
+    if(trig && snippets.some(x=>x.id!==s.id&&x.trigger===trig)){toast('That trigger is already used');return}
+    s.name=$('f-name').value; s.trigger=trig; s.content=$('f-text').value;
+    await persist(); renderList(); toast('Saved');
+  };
+  $('del').onclick=async()=>{snippets=snippets.filter(x=>x.id!==s.id);sel=null;await persist();renderList();renderEditor();toast('Deleted')};
+}
+$('new').onclick=()=>{const s={id:uid(),name:'New snippet',trigger:'',content:'',uses:0};snippets.push(s);sel=s.id;renderList();renderEditor();$('f-name').select()};
+$('q').oninput=renderList;
+$('active').onchange=e=>invoke('set_paused',{paused:!e.target.checked});
+listen('paused-changed',e=>{$('active').checked=!e.payload});
+$('theme').value=localStorage.getItem('sf-theme')||'system';
+$('theme').onchange=e=>{localStorage.setItem('sf-theme',e.target.value);sfApplyTheme()};
+$('accent').value=localStorage.getItem('sf-accent')||'#5b6cff';
+$('accent').oninput=e=>{localStorage.setItem('sf-accent',e.target.value);sfApplyTheme()};
+(async()=>{snippets=await invoke('get_snippets');$('active').checked=!(await invoke('get_paused'));
+  sel=snippets[0]?.id||null;renderList();renderEditor()})();
+</script></body></html>
